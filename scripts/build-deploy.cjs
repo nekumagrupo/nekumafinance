@@ -38,6 +38,7 @@ const publicDirs = ["assets"];
 main();
 
 function main() {
+  if (process.env.CASA_BOARD_PREVIEW === "1") casaBoardStagingConfig();
   assertPathInside(outputDir, path.join(root, "outputs"));
   assertExists(sourceDir);
 
@@ -81,7 +82,22 @@ function copyPublicDir(dirName) {
   fs.cpSync(source, target, { recursive: true });
 }
 
+function casaBoardStagingConfig() {
+  const url = "https://ycqyoctdzotqxdlzcgzv.supabase.co";
+  const anonKey = process.env.CASA_BOARD_SUPABASE_ANON_KEY || "";
+  try {
+    const payload = JSON.parse(Buffer.from(anonKey.split(".")[1], "base64url").toString());
+    if (payload.role !== "anon" || payload.ref !== "ycqyoctdzotqxdlzcgzv") throw new Error();
+  } catch {
+    throw new Error("CASA Board preview: configure a chave anon publica do Supabase Staging (nunca service_role nem producao).");
+  }
+  return {url,anonKey,enableSignup:false};
+}
+
 function withVersion(fileName, content) {
+  if (fileName === "supabase-config.js" && process.env.CASA_BOARD_PREVIEW === "1") {
+    return "window.PONTE_SUPABASE_CONFIG = " + JSON.stringify(casaBoardStagingConfig(), null, 2) + ";\n";
+  }
   if (fileName === "metamask.js") {
     return content.replace(/metamask-connect\.js\?v=\d+/g, `metamask-connect.js?v=${version}`);
   }
