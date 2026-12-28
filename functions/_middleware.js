@@ -4,6 +4,11 @@ const ADMIN_HOST = "admin.nekumafinance.app";
 
 export async function onRequest(context) {
   const url = new URL(context.request.url);
+  // Older installed clients can still submit checkout requests after the UI changes.
+  if (/^\/api\/(?:stripe\/(?:live-)?checkout|paypal\/checkout)\/?$/i.test(url.pathname)) {
+    return Response.json({ error: "Checkout desativado. Solicite o PRO pelo WhatsApp em Planos." },
+      { status: 410, headers: { "Cache-Control": "no-store" } });
+  }
   const legacyHost = url.hostname === "nekuma-finance.pages.dev" || url.hostname.endsWith(".nekuma-finance.pages.dev");
   const appPath = /^\/app(?:\.html)?\/?$/.test(url.pathname);
   const authReturn = url.searchParams.has("auth") || url.searchParams.has("code");

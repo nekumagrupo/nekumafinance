@@ -454,10 +454,6 @@
     saving: false
   };
   let remoteSaveTimer = null;
-  let paypalSandboxStatus = null;
-  let paypalSandboxLoading = false;
-  let stripeTestSnapshot = null;
-  let stripeTestBusy = false;
   let stripeLiveSnapshot = null;
   let stripeLiveBusy = false;
   let referralSnapshot = null;
@@ -470,7 +466,7 @@
 
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./service-worker.js?v=327")
+      navigator.serviceWorker.register("./service-worker.js?v=329")
         .then((registration) => registration.update().catch(() => {}))
         .catch(() => {});
     });
@@ -524,14 +520,8 @@
     if (action === "none") return;
     if (action === "view-plans") { closeModal(); state.ui.activeTab = "plans"; render(); return; }
     if (action === "activate-pro-trial") { activateProTrial(button); return; }
-    if (action === "paypal-sandbox-checkout") { startPaypalSandboxCheckout(event.target.closest("[data-plan]")?.dataset.plan); return; }
-    if (action === "paypal-sandbox-status") { loadPaypalSandboxStatus(); return; }
-    if (action === "stripe-test-status") { stripeTestRequest(false); return; }
-    if (action === "stripe-live-status") { stripeLiveRequest(false); return; }
-    if (action === "stripe-live-checkout") { stripeLiveRequest(true); return; }
+    if (action === "stripe-live-status") { stripeLiveRequest(); return; }
     if (action === "stripe-live-cancel") { stripeLiveCancel(); return; }
-    if (action === "stripe-test-checkout") { stripeTestRequest(true); return; }
-    if (action === "stripe-test-clock") { stripeTestRequest(true, true); return; }
     if (action === "set-auth-view") {
       authView = button.dataset.view || "welcome";
       if (authView === "reset" && !isPasswordRecoveryLink) passwordRecoveryStep = "request";
@@ -1329,7 +1319,7 @@
       remoteSession.saving = false;
       remoteSession.membersError = "";
       remoteSession.error = "";
-      paypalSandboxStatus = null;
+      stripeLiveSnapshot = null;
       lastLocalChangeAt = 0;
       authView = "login";
       render();
@@ -5736,36 +5726,24 @@
     return renderVerifiedPlansPage();
   }
 
-  async function stripeLiveRequest(checkout) {
+  async function stripeLiveRequest() {
     if (stripeLiveBusy || !remoteSession.user?.id) return;
-    const offer = stripeLiveSnapshot?.userId === remoteSession.user.id ? stripeLiveSnapshot : null;
-    if (checkout && (!offer?.available || ![100, 480].includes(offer.amount))) {
-      showToast("Consulte seu pagamento para confirmar o preco antes de assinar.");
-      return;
-    }
-    if (checkout && !window.confirm(`Assinatura PRO${offer.validation ? " - validacao restrita" : ""}: JPY ${offer.amount} por mes, com renovacao automatica. Este pagamento e REAL. Continuar para o checkout seguro da Stripe?`)) return;
     const userId = remoteSession.user.id;
     stripeLiveBusy = true;
     render();
     try {
       const token = await currentSupabaseAccessToken();
-      const response = await fetch(checkout ? "/api/stripe/live-checkout" : "/api/stripe/live-status", {
+      const response = await fetch("/api/stripe/live-status", {
         method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify(checkout ? { plan: "pro", quotedAmount: offer.amount } : {})
+        body: JSON.stringify({})
       });
       if (!(response.headers.get("Content-Type") || "").includes("application/json")) throw new Error("Pagamento temporariamente indisponivel.");
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Stripe indisponivel.");
       if (remoteSession.user?.id !== userId) return;
       if (data.environment !== "live") throw new Error("Ambiente de pagamento divergente.");
-      if (checkout) {
-        const url = new URL(data.approvalUrl);
-        if (url.origin !== "https://checkout.stripe.com" || url.username || url.password) throw new Error("Destino invalido.");
-        window.location.assign(url.href);
-      } else {
-        stripeLiveSnapshot = { ...data, userId };
-        await loadCommercialAccess();
-      }
+      stripeLiveSnapshot = { ...data, userId };
+      await loadCommercialAccess();
     } catch (error) {
       if (remoteSession.user?.id === userId) stripeLiveSnapshot = { userId, error: error.message || "Pagamento indisponivel." };
     } finally { stripeLiveBusy = false; render(); }
@@ -5794,124 +5772,41 @@
 
   function renderStripeLivePanel() {
     const snapshot = stripeLiveSnapshot?.userId === remoteSession.user?.id ? stripeLiveSnapshot : null;
-    const amount = snapshot?.amount === 100 && snapshot.validation === true ? 100 : 480;
-    return `<section class="content-panel"><div class="panel-head"><h2>Assinatura PRO</h2>
-      <button type="button" class="small-action" data-action="stripe-live-status" ${stripeLiveBusy ? "disabled" : ""}>Consultar pagamento</button></div>
-      <p>JPY ${amount}/mes. Renovacao automatica. ${amount === 100 ? "Validacao restrita: pagamento real. Desative a renovacao apos o teste." : "Familia em breve."}</p>
+    return `<details class="content-panel" ${snapshot || stripeLiveBusy ? "open" : ""}><summary>Gerenciar assinatura anterior da Stripe</summary>
+      <button type="button" class="small-action" data-action="stripe-live-status" ${stripeLiveBusy ? "disabled" : ""}>Consultar assinatura existente</button>
       <div role="status" aria-live="polite">${snapshot?.error ? `<p>${escapeHtml(snapshot.error)}</p>` : snapshot ? `<p>${snapshot.active ? "Periodo pago confirmado: PRO" : "Nenhum periodo pago ativo confirmado."}</p>` : ""}
       ${snapshot?.paidUntil ? `<p>Periodo pago ate: ${escapeHtml(new Date(snapshot.paidUntil).toLocaleString())}</p>` : ""}
       ${snapshot?.renewalCancelled ? "<p>Renovacao automatica desativada. O periodo pago permanece disponivel.</p>" : ""}</div>
-      ${snapshot?.available && !snapshot.hasSubscription ? `<button type="button" class="small-action" data-action="stripe-live-checkout" ${stripeLiveBusy ? "disabled" : ""}>Assinar PRO - JPY ${amount}/mes</button>` : ""}
       ${snapshot?.hasSubscription && !snapshot.renewalCancelled && ["active", "past_due", "trialing"].includes(snapshot.subscriptionStatus) ? `<button type="button" class="small-action" data-action="stripe-live-cancel" ${stripeLiveBusy ? "disabled" : ""}>Desativar renovacao automatica</button>` : ""}
-    </section>`;
+    </details>`;
   }
 
-  async function stripeTestRequest(checkout, useClock = false) {
-    if (stripeTestBusy || !remoteSession.user?.id) return;
-    if (checkout && !window.confirm("Stripe TESTE: assinatura ficticia de JPY 480/mes. Nao use cartao real. Pagamentos e reembolsos podem alterar o acesso na conta autorizada. Continuar?")) return;
-    const userId = remoteSession.user.id;
-    stripeTestBusy = true;
-    render();
-    try {
-      const token = await currentSupabaseAccessToken();
-      const response = await fetch(checkout ? "/api/stripe/checkout" : "/api/stripe/status", {
-        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify(checkout ? { plan: "pro", restart: stripeTestSnapshot?.userId === userId && stripeTestSnapshot.canRestart === true, useClock } : {})
-      });
-      if (!(response.headers.get("Content-Type") || "").includes("application/json")) throw new Error("Stripe de teste ainda nao publicado.");
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Stripe indisponivel.");
-      if (remoteSession.user?.id !== userId) return;
-      if (data.environment !== "test" || data.grantsAccess !== false) throw new Error("Ambiente de teste divergente.");
-      if (checkout) {
-        const url = new URL(data.approvalUrl);
-        if (url.origin !== "https://checkout.stripe.com" || url.username || url.password) throw new Error("Destino invalido.");
-        window.location.assign(url.href);
-      } else {
-        stripeTestSnapshot = { ...data, userId };
-        await loadCommercialAccess();
-      }
-    } catch (error) {
-      if (remoteSession.user?.id === userId) stripeTestSnapshot = { userId, error: error.message || "Stripe indisponivel." };
-    } finally { stripeTestBusy = false; render(); }
-  }
-
-  function renderStripeTestPanel() {
-    // Visibility is a convenience only; the server independently checks the allowlist.
-    if (remoteSession.user?.id !== "569ccf01-6360-479e-8117-28dcdfba2335") return "";
-    const snapshot = stripeTestSnapshot?.userId === remoteSession.user.id ? stripeTestSnapshot : null;
-    const labels = { not_started: "Nenhum checkout iniciado", open: "Checkout aberto", complete: "Checkout concluido", expired: "Checkout expirado" };
-    return `<section class="content-panel"><div class="panel-head"><h2>Stripe - Teste</h2>
-      <button type="button" class="small-action" data-action="stripe-test-status" ${stripeTestBusy ? "disabled" : ""}>Consultar teste Stripe</button></div>
-      <p class="row-meta">JPY 480/mes. Pagamentos ficticios; acesso de teste apenas na conta autorizada.</p>
-      <div role="status" aria-live="polite">${snapshot?.error ? `<p>${escapeHtml(snapshot.error)}</p>` : snapshot ? `<p>${escapeHtml(labels[snapshot.status] || "Aguardando confirmacao")}${snapshot.paymentStatus === "paid" ? " - pagamento de teste confirmado" : ""}</p>` : ""}</div>
-      ${snapshot?.simulation ? `<p>Acesso Stripe de teste: <strong>${snapshot.simulation.active ? "PRO" : "Gratis"}</strong></p>${snapshot.simulation.paidUntil ? `<p class="row-meta">Periodo pago ate: ${escapeHtml(new Date(snapshot.simulation.paidUntil).toLocaleString())}</p>` : ""}` : ""}
-      ${snapshot && !snapshot.error && ["not_started", "open"].includes(snapshot.status) ? `<button type="button" class="small-action" data-action="stripe-test-checkout" ${stripeTestBusy ? "disabled" : ""}>${snapshot.status === "open" ? "Retomar teste Stripe" : "Testar PRO com Stripe"}</button>` : ""}
-      ${snapshot && !snapshot.error && (snapshot.canRestart || snapshot.status === "not_started") ? `<button type="button" class="small-action" data-action="stripe-test-clock" ${stripeTestBusy ? "disabled" : ""}>Novo ciclo Stripe com relogio de teste</button>` : ""}
-    </section>`;
-  }
-
-  async function startPaypalSandboxCheckout(plan) {
-    if (!["pro", "family"].includes(plan)) return;
-    const confirmation = "Teste PayPal Sandbox: sem cobranca real. O pagamento de teste pode liberar ou remover recursos na conta autorizada. Continuar?";
-    if (!window.confirm(i18n?.t(confirmation, activeLanguage()) || confirmation)) return;
-    const button = document.querySelector(`[data-action="paypal-sandbox-checkout"][data-plan="${plan}"]`);
-    if (button?.disabled) return;
-    if (button) button.disabled = true;
-    try {
-      const token = await currentSupabaseAccessToken();
-      const response = await fetch("/api/paypal/checkout", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ plan }) });
-      if (!(response.headers.get("Content-Type") || "").includes("application/json")) throw new Error(`Pagamento temporariamente indisponivel (HTTP ${response.status}).`);
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Checkout indisponivel.");
-      const url = new URL(data.approvalUrl);
-      if (url.origin !== "https://www.sandbox.paypal.com" || data.environment !== "sandbox") throw new Error("Destino invalido.");
-      window.location.assign(url.href);
-    } catch (error) { showToast(error.message || "Checkout indisponivel."); if (button) button.disabled = false; }
-  }
-
-  async function loadPaypalSandboxStatus() {
-    if (paypalSandboxLoading || !remoteSession.user?.id) return;
-    const userId = remoteSession.user.id;
-    paypalSandboxLoading = true;
-    render();
-    try {
-      const token = await currentSupabaseAccessToken();
-      const response = await fetch("/api/paypal/status", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: "{}" });
-      if (!(response.headers.get("Content-Type") || "").includes("application/json")) throw new Error(`Pagamento temporariamente indisponivel (HTTP ${response.status}).`);
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Consulta indisponivel.");
-      if (remoteSession.user?.id === userId) {
-        paypalSandboxStatus = { ...data, userId };
-        await loadCommercialAccess();
-      }
-    } catch (error) {
-      if (remoteSession.user?.id === userId) paypalSandboxStatus = { userId, error: error.message || "Consulta indisponivel." };
-    } finally { paypalSandboxLoading = false; render(); }
-  }
-
-  function renderPaypalSandboxStatus() {
-    if (remoteSession.user?.id !== "569ccf01-6360-479e-8117-28dcdfba2335") return "";
-    const snapshot = paypalSandboxStatus?.userId === remoteSession.user?.id ? paypalSandboxStatus : null;
-    const labels = { not_started: "Nenhum checkout iniciado", not_configured: "Configuracao de testes pendente", PENDING_BINDING: "Checkout em preparacao", APPROVAL_PENDING: "Aguardando aprovacao no PayPal", APPROVED: "Assinatura aprovada; aguardando pagamento", ACTIVE: "Assinatura ativa no PayPal", SUSPENDED: "Assinatura suspensa", CANCELLED: "Assinatura cancelada", EXPIRED: "Assinatura encerrada" };
-    const resume = snapshot?.status === "APPROVAL_PENDING" && snapshot.plan === "pro"
-      ? `<button type="button" class="small-action" data-action="paypal-sandbox-checkout" data-plan="${snapshot.plan}">Retomar teste PayPal</button>` : "";
-    const simulation = snapshot?.simulation;
-    const simulatedPlan = simulation?.active === true && ["pro", "family"].includes(simulation.plan) ? (simulation.plan === "pro" ? "PRO" : "Familia") : "Gratis";
-    return `<section class="content-panel">
-      <div class="panel-head"><div><h2>Pagamento</h2><p class="row-meta">Contratacao comercial ainda indisponivel.</p></div>
-        <button type="button" class="small-action" data-action="paypal-sandbox-status" ${paypalSandboxLoading ? "disabled" : ""}>${paypalSandboxLoading ? "Consultando..." : "Consultar teste PayPal"}</button></div>
-      <div role="status" aria-live="polite">
-        ${snapshot?.error ? `<p>${escapeHtml(snapshot.error)}</p>` : snapshot ? `<p>${escapeHtml(labels[snapshot.status] || "Aguardando confirmacao")}</p>` : ""}
-        ${snapshot?.available ? `<p>Sandbox: pagamentos ficticios. Recursos de teste apenas para contas autorizadas.</p>
-          <p><span>Pagamentos confirmados por webhook:</span> ${number(snapshot.confirmedReceipts || 0)}</p>
-          ${snapshot.lastConfirmedAt ? `<p class="row-meta"><span>Ultima confirmacao recebida:</span> ${escapeHtml(new Date(snapshot.lastConfirmedAt).toLocaleString())}</p>` : ""}
-          ${simulation ? `<p><span>Plano simulado no Sandbox:</span> <strong>${simulatedPlan}</strong></p>
-            ${simulation.active === true ? `<p>Periodo pago validado no servidor. A consulta direta ao PayPal tambem pode confirmar o pagamento, antes do webhook.</p>` : ""}
-            ${simulation.paidUntil ? `<p><span>Periodo pago de teste ate:</span> ${escapeHtml(new Date(simulation.paidUntil).toLocaleString())}</p>` : ""}
-            ${simulation.reason === "payment_review" ? `<p>Pagamento de teste em revisao.</p>` : ""}` : ""}
-          ${snapshot.status === "not_started" || (snapshot.canRestart === true && snapshot.plan === "pro" && ["CANCELLED", "EXPIRED"].includes(snapshot.status) && simulation?.active === false) ? `<button type="button" class="small-action" data-action="paypal-sandbox-checkout" data-plan="pro">${snapshot.canRestart ? "Iniciar novo teste PRO" : "Testar PRO"}</button>` : resume}` : ""}
-      </div></section>`;
+  function renderProWhatsApp() {
+    const copy = {
+      "en-US": ["Request PRO via WhatsApp", "Tap the PayPay logo or scan the QR code. We activate PRO after confirming payment.", "Hello! I’d like to request PRO access to Nekuma Finance via PayPay.", "Open PayPay", "Enlarge QR code", "Contact us on WhatsApp to request PRO."],
+      "ja-JP": ["WhatsAppでPROを申し込む", "PayPayのロゴをタップするか、QRコードを読み取ってください。入金確認後にPROを有効にします。", "こんにちは。PayPayでNekuma FinanceのPROプランを申し込みたいです。", "PayPayを開く", "QRコードを拡大", "WhatsAppでPROをお申し込みください。"]
+    };
+    const [label, detail, message, openPayPay, showQR, fallback] = copy[activeLanguage()] || [
+      "Solicitar PRO pelo WhatsApp",
+      "Toque na logo do PayPay ou escaneie o QR Code. Liberamos o PRO após confirmar o pagamento.",
+      "Olá! Quero solicitar o acesso PRO do Nekuma Finance pelo PayPay.",
+      "Abrir PayPay", "Ampliar QR Code", "Solicite o acesso PRO pelo WhatsApp."
+    ];
+    const url = `https://wa.me/819044058881?text=${encodeURIComponent(message)}`;
+    const available = Date.now() < Date.parse("2027-01-11T14:44:00+09:00");
+    return `<div class="pro-contact">
+      ${available ? `<div class="pro-paypay-options">
+        <a href="https://qr.paypay.ne.jp/p2p01_Y77m8AOZgX7k9gt2" target="_blank" rel="noopener noreferrer">
+          <img src="./assets/paypay-logo.png" width="64" height="64" alt="PayPay" />${openPayPay}
+        </a>
+        <a href="./assets/paypay-pro-qr.jpg" target="_blank" rel="noopener noreferrer">
+          <img width="600" height="600" src="./assets/paypay-pro-qr.jpg" alt="QR Code PayPay" />${showQR}
+        </a>
+      </div>` : ""}
+      <p>${available ? detail : fallback}</p>
+      <a class="primary-button" href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">
+        <i data-lucide="message-circle" aria-hidden="true"></i>${label}
+      </a></div>`;
   }
 
   async function loadCommercialAccess() {
@@ -6000,7 +5895,6 @@
     const current = access?.plan;
     const trial = proTrialCopy();
     const trialExpiry = proTrialExpiryNotice(access);
-    const liveReady = stripeLiveSnapshot?.userId === remoteSession.user?.id && stripeLiveSnapshot.available === true;
     const descriptions = {
       free: ["1 moeda principal", "1 conta bancaria e 1 cartao", "1 fabrica ou fonte de renda", "Salario bruto previsto, antes dos descontos", "Comparativo mensal", "Cripto manual", "Organizacao fixa dos cards", "Exportacao dos seus dados"],
       pro: ["Comparacao em uma segunda moeda", "Varias contas, cartoes e empresas", "Salario detalhado e projecao de saldo", "Organizacao personalizada dos cards", "30 scans por mes", "Integracoes MetaMask e Binance", "Automacoes e patrimonio"],
@@ -6008,10 +5902,7 @@
     };
     const labels = { free: "Single", pro: "PRO", family: "Familia" };
     return `<div class="detail-page-shell commercial-page">
-      ${renderPageIntro("Planos Nekuma", "Seu plano e seus recursos", liveReady ? "PRO por JPY 480/mes. Dados preservados em qualquer plano." : "Dados preservados em qualquer plano. Contratacao comercial em preparacao.")}
-      ${renderPaypalSandboxStatus()}
-      ${renderStripeTestPanel()}
-      ${renderStripeLivePanel()}
+      ${renderPageIntro("Planos Nekuma", "Seu plano e seus recursos", "Dados preservados em qualquer plano.")}
       ${access?.trialAvailable === true ? `<section class="content-panel"><div class="panel-head"><div><h2>${trial.title}</h2><p class="row-meta">${trial.detail}</p></div><button class="primary-button" type="button" data-action="activate-pro-trial" ${proTrialActivationBusy ? "disabled" : ""}>${trial.activate}</button></div></section>` : ""}
       ${trialExpiry ? `<section class="content-panel" role="status"><h2>${trialExpiry.title}</h2><p>${escapeHtml(trialExpiry.body)}</p></section>` : ""}
       <section class="content-panel"><h2>${access ? `Plano ${labels[current]}` : "Plano aguardando validacao"}</h2>
@@ -6022,7 +5913,8 @@
         <p class="row-meta">${access?.enforcementActive ? "Limites ativos. Registros existentes sao preservados ao trocar de plano." : "Ativacao dos limites no servidor pendente."}</p>
         ${access?.limits?.scansMonthly ? `<p class="row-meta">Scans neste mes: ${number(access.scansUsed)}/${access.limits.scansMonthly}${current === "family" ? " compartilhados pela familia" : ""}. Renovacao mensal no horario do Japao. Cada envio valido para leitura consome um scan, mesmo se a imagem nao puder ser reconhecida.</p>` : ""}
       </section>
-      <section class="plan-grid">${["free", "pro", "family"].map(key => `<article class="plan-card ${key === current ? "is-current" : ""}"><div class="plan-card-head"><h2>${labels[key]}</h2></div><div class="plan-price"><strong>${key === "free" ? "Gratis" : key === "pro" ? "¥480" : "¥850"}</strong><small>${key === "free" ? "" : "/mes"}</small></div><ul>${descriptions[key].map(text => `<li><i data-lucide="check"></i>${text}</li>`).join("")}</ul><span class="chip">${key === current ? "Plano atual" : "Contratacao em breve"}</span></article>`).join("")}</section>
+      <section class="plan-grid">${["free", "pro", "family"].map(key => `<article class="plan-card ${key === current ? "is-current" : ""}"><div class="plan-card-head"><h2>${labels[key]}</h2></div><div class="plan-price"><strong>${key === "free" ? "Gratis" : key === "pro" ? "¥480" : "¥850"}</strong><small>${key === "free" ? "" : "/mes"}</small></div><ul>${descriptions[key].map(text => `<li><i data-lucide="check"></i>${text}</li>`).join("")}</ul>${key === "pro" ? renderProWhatsApp() : `<span class="chip">${key === current ? "Plano atual" : "Contratacao em breve"}</span>`}</article>`).join("")}</section>
+      ${renderStripeLivePanel()}
       ${renderPlansWiseCard()}
     </div>`;
   }

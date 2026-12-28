@@ -1,4 +1,4 @@
-const CACHE_NAME = "nekuma-finance-v327";
+const CACHE_NAME = "nekuma-finance-v329";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -9,8 +9,10 @@ const APP_SHELL = [
   "./privacy.html",
   "./terms.html",
   "./clean.html",
-  "./styles.css?v=315",
-  "./app.js?v=327",
+  "./styles.css?v=329",
+  "./assets/paypay-logo.png",
+  "./assets/paypay-pro-qr.jpg",
+  "./app.js?v=329",
   "./i18n.js?v=305",
   "./metamask.js?v=212",
   "./binance.js?v=212",

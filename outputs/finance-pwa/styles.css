@@ -10438,6 +10438,13 @@ h1 {
 .plan-card-head > span { color: var(--theme-secondary, var(--green)); font-size: .54rem; font-weight: 900; text-transform: uppercase; }
 .plan-card h2 { margin: 5px 0; font-size: 1.05rem; }
 .plan-card p { margin: 0; color: var(--muted); font-size: .62rem; line-height: 1.5; }
+.pro-contact { display: grid; gap: 10px; min-width: 0; border-top: 1px solid var(--line); padding-top: 12px; }
+.pro-paypay-options { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px; align-items: stretch; }
+.pro-paypay-options a { display: grid; grid-template-rows: 1fr auto; justify-items: center; align-items: center; gap: 6px; padding: 6px; color: var(--ink); font-size: .73rem; font-weight: 700; overflow-wrap: anywhere; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
+.pro-paypay-options img { display: block; width: 100%; height: auto; max-width: 190px; border-radius: 8px; }
+.pro-paypay-options a:first-child img { max-width: 64px; }
+.pro-contact p { font-size: .78rem; }
+.pro-contact a { text-decoration: none; text-align: center; white-space: normal; line-height: 1.35; }
 .plan-price { display: grid; gap: 2px; }
 .plan-price strong { font-size: 1.35rem; }
 .plan-price small { color: var(--muted); font-size: .54rem; }
