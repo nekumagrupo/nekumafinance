@@ -1,0 +1,25 @@
+"use strict";
+const assert = require("node:assert/strict");
+const {createSnapshot, monthOffset} = require("./projection.cjs");
+const source = {id:"private-source-id", name:"private employer", bankAccountId:"private-bank"};
+const calendar = (s,date)=>({type:date==="2027-01-04"?"day":date==="2027-01-05"?"forcedOff":"night",note:"private note"});
+const salary = month=>[{kind:"factory",id:source.id,netAmount:230000,currency:"JPY",deductions:{configured:true},receivedAmount:999999,bankAccountId:"private-bank"},
+ {kind:"factory",id:"other-person",netAmount:999999,currency:"JPY",deductions:{configured:true}}];
+const args={sourceId:source.id,month:"2027-01",includeCalendar:true,factorySources:()=>[source],factoryScheduleDay:calendar,dashboardSalaryCards:salary};
+const result=createSnapshot(args);
+assert.equal(result.version,1);
+assert.equal(result.salaries.length,13);
+assert.equal(result.salaries[0].paymentMonth,"2026-12");
+assert.equal(result.salaries[1].net,230000);
+assert.deepEqual(result.calendar.find(d=>d.date==="2027-01-04"),{date:"2027-01-04",shift:"day"});
+assert.deepEqual(result.calendar.find(d=>d.date==="2027-01-05"),{date:"2027-01-05",shift:"forcedOff"});
+assert.equal(createSnapshot({...args,includeCalendar:false}).calendar.length,0);
+assert.equal(createSnapshot({...args,dashboardSalaryCards:()=>[{kind:"factory",id:source.id,netAmount:1,currency:"JPY",deductions:{configured:false}}]}).salaries[0].net,null);
+assert.equal(createSnapshot({...args,dashboardSalaryCards:()=>[{kind:"factory",id:source.id,netAmount:NaN,currency:"JPY",deductions:{configured:true}}]}).salaries[0].net,null);
+assert.throws(()=>createSnapshot({...args,sourceId:"other-person"}),/not available/);
+assert.throws(()=>createSnapshot({...args,month:"2027-13"}),/invalid/);
+assert.equal(monthOffset("2027-01",-1),"2026-12");
+assert.equal(monthOffset("2027-12",1),"2028-01");
+const serialized=JSON.stringify(result);
+for(const secret of ["private-source-id","private employer","private-bank","private note","999999","other-person"]) assert.ok(!serialized.includes(secret));
+console.log("CASA AI Board projection: tests passed");
