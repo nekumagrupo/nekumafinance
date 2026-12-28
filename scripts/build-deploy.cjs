@@ -102,7 +102,15 @@ function withVersion(fileName, content) {
   }
 
   if (fileName === "app.js") {
-    return content.replace(/service-worker\.js\?v=\d+/g, `service-worker.js?v=${version}`);
+    const versioned = content.replace(/service-worker\.js\?v=\d+/g, `service-worker.js?v=${version}`);
+    // Explicit staging-only opt-in. Normal builds stay byte-for-byte unchanged.
+    if (process.env.CASA_BOARD_PREVIEW !== "1") return versioned;
+    const integrationDir = path.join(root, "integrations", "casa-ai-board");
+    const projection = fs.readFileSync(path.join(integrationDir, "projection.cjs"), "utf8")
+      .replace(/^if \(typeof module[^\n]*\n?/m, "");
+    const bridge = fs.readFileSync(path.join(integrationDir, "nekuma-bridge.js"), "utf8");
+    if (!/\}\)\(\);\s*$/.test(versioned)) throw new Error("CASA Board: unexpected Nekuma closure");
+    return versioned.replace(/\}\)\(\);\s*$/, () => "\n{\n" + projection + "\n" + bridge + "\n}\n})();\n");
   }
 
   if (fileName === "service-worker.js") {
